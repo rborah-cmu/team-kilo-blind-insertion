@@ -163,7 +163,8 @@ def main():
     if not args.no_live:
         from kilo.localization.live_view import LiveView
         view = LiveView(out, SEARCH_SPACE_CORNERS, np.asarray(cfg["box"]["size"][:2]) / 2, cfg["peg"]["shaft_radius"],
-                        thresholds=(icfg["touch_force"], icfg["force_limit"]), window=not args.no_window)
+                        thresholds=(icfg["touch_force"], icfg["force_limit"]), window=not args.no_window,
+                        belief=False)
         for c in plan["contacts"]:
             view.contact(c["label"], c["xy"], c["force_xy"])
         if plan["plate"]:
@@ -241,7 +242,11 @@ def main():
                     raise
         run["result"] = result
         if result and result["status"] == "seated":
-            print(f"\nINSERTED: {result['depth_m'] * 1000:.1f} mm deep, {result['seconds']:.1f} s", flush=True)
+            print(f"\nINSERTED ({result.get('seat_reason')}): {result['depth_m'] * 1000:.1f} mm deep, "
+                  f"{result['seconds']:.1f} s", flush=True)
+            if not result.get("full_depth"):
+                print("WARNING: the peg stopped short of full depth even at the maximum push; it will be "
+                      "released where it is. Check it, or rerun with --keep-grip to keep holding it.", flush=True)
             if view:
                 view.status(f"INSERTED {result['depth_m'] * 1000:.1f} mm deep")
         if result and result["status"] == "seated" and not args.keep_grip:

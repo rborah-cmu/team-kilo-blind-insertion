@@ -15,8 +15,9 @@ insertion_real:
   capture_depth: 0.0003         # sinking this far below the surface starts CAPTURE
   engagement_depth: 0.003       # past this, INSERT
   capture_timeout: 1.0          # s in CAPTURE without engaging -> resume spiral
-  seat_depth: 0.030             # seated at this depth below the surface (sim seats 37 mm), or:
-  min_seat_depth: 0.010         # past this depth in INSERT, stopping to go deeper = seated
+  seat_depth: 0.036             # FULL depth: shaft is 38.1 mm (sim success 37.1 mm). Only this
+                                # releases normally (2026-11-25: released at ~18 mm, peg left sticking out)
+  min_seat_depth: 0.010         # below this, a stall at max push is a jam -> resume the spiral
   seat_stall_seconds: 1.5       # (2026-11-25: the peg bottomed out at 18.4 mm and pushed for 95 s)
   seat_stall_motion: 0.0003     # m of depth progress over that window
   # --- surface touch (real) ---
@@ -44,6 +45,14 @@ insertion_real:
   # wrench noise need more to feel the chamfer: 10 mm -> ~4 N while searching.
   search_z_lead: 0.010
   insert_z_lead: 0.015          # ~6 N pushing in once engaged
+  # When the peg stops going deeper, push harder (up to insert_z_lead_max) and wiggle the
+  # locked xy in a small circle to break friction; only while no progress is being made.
+  insert_z_lead_max: 0.035      # ~14 N
+  insert_push_ramp: 0.010       # m of extra lead per second while stalled
+  insert_progress_window: 0.5   # s
+  insert_progress_motion: 0.001 # m of depth progress that counts as "moving"
+  wiggle_amplitude: 0.0005      # m, circular xy wiggle while pushing harder
+  wiggle_hz: 2.0
   # --- safety ---
   force_limit: 20.0             # N, any axis of the residual -> stop
   max_xy_excursion: 0.015       # m from the start estimate -> stop

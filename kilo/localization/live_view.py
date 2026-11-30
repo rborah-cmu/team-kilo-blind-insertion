@@ -38,7 +38,9 @@ class LiveView:
     """Non-blocking front end. Every method swallows errors: the view is never a reason to stop."""
 
     def __init__(self, out_dir, corners, half_sizes, radius, *, thresholds=(5.0, 20.0), window=True,
-                 sample_hz=20.0):
+                 sample_hz=20.0, belief=True):
+        """``belief``: shade where the box centre can be, given the contacts (localization).
+        Off for insertion, where it only redraws old plate contacts."""
         self.min_dt = 1.0 / sample_hz
         self.last_sample = 0.0
         self.proc = None
@@ -47,7 +49,7 @@ class LiveView:
             self.q = ctx.Queue(maxsize=5000)
             self.proc = ctx.Process(target=_viewer_main, daemon=True, args=(
                 self.q, str(out_dir), np.asarray(corners, float).tolist(), np.asarray(half_sizes, float).tolist(),
-                float(radius), tuple(float(t) for t in thresholds), bool(window)))
+                float(radius), tuple(float(t) for t in thresholds), bool(window), bool(belief)))
             self.proc.start()
         except Exception as exc:  # no viewer, but the localization still runs
             print(f"[live view disabled: {exc}]", flush=True)
@@ -131,7 +133,7 @@ def belief_map(points, half, radius, xs, ys, yaws=np.radians(np.arange(0, 180, 3
 
 
 # ----------------------------------------------------------------------------- viewer process
-def _viewer_main(q, out_dir, corners, half, radius, thresholds, window):
+def _viewer_main(q, out_dir, corners, half, radius, thresholds, window, show_belief=True):
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     import matplotlib
@@ -188,11 +190,16 @@ def _viewer_main(q, out_dir, corners, half, radius, thresholds, window):
     def draw():
         ax_map.clear(); ax_force.clear(); ax_info.clear()
         pts = [c[1] for c in st["contacts"]]
-        if len(pts) >= 2:
+        if show_belief and len(pts) >= 2:
             if st["belief_n"] != len(pts):
                 st["belief"] = belief_map(pts, half, radius, xs, ys)
                 st["belief_n"] = len(pts)
             ax_map.contourf(xs, ys, st["belief"], levels=GAP_LEVELS_MM, cmap="Blues_r", alpha=.55, zorder=0)
+            from matplotlib.patches import Patch
+            belief_handle = Patch(facecolor="#3987e5", alpha=.55,
+                                  label="where the box centre can be (darker = fits all contacts better)")
+        else:
+            belief_handle = None
         rect = np.vstack([corners, corners[:1]])
         ax_map.plot(rect[:, 0], rect[:, 1], "--", color=INK2, lw=1, label="search area")
         if st["tips"]:
@@ -242,7 +249,11 @@ def _viewer_main(q, out_dir, corners, half, radius, thresholds, window):
         ax_map.set_aspect("equal")
         ax_map.set_xlabel("x (m, robot base)"); ax_map.set_ylabel("y (m)")
         ax_map.set_title(title)
-        ax_map.legend(loc="upper left", fontsize=7)
+        handles, labels = ax_map.get_legend_handles_labels()
+        if belief_handle is not None:
+            handles.append(belief_handle)
+            labels.append(belief_handle.get_label())
+        ax_map.legend(handles, labels, loc="upper left", fontsize=7)
 
         if st["forces"]:
             fr = np.asarray(st["forces"])

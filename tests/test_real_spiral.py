@@ -225,8 +225,9 @@ def test_bottoming_out_in_the_hole_counts_as_seated():
         arm.tip[2] = max(arm.tip[2], TOP - 0.0184)  # shoulder / fingers reach the plate
     arm.advance = advance_with_floor
     res = _inserter(arm).run(hole + [0.002, 0.], TOP)
-    assert res["status"] == "seated" and res["seat_reason"] == "bottomed out"
-    assert res["depth_m"] == pytest.approx(0.0184, abs=0.0005)
+    # A hard floor: it pushes up to the maximum first, then reports honestly that it stopped short.
+    assert res["status"] == "seated" and res["seat_reason"] == "stopped short at max push"
+    assert res["depth_m"] == pytest.approx(0.0184, abs=0.0005) and not res["full_depth"]
 
 
 def test_search_skips_ahead_when_caught_on_an_edge():
@@ -293,3 +294,21 @@ def test_home_after_insertion_scales_duration_and_keeps_walls_on():
     assert np.allclose(arm.joints, [0, -np.pi / 4, 0, -3 * np.pi / 4, 0, np.pi / 2, np.pi / 4])
     assert arm.kw["ignore_virtual_walls"] is False and arm.kw["ignore_errors"] is False
     assert arm.kw["duration"] >= 1.875 * 2.335 / 0.4 - 1e-6  # 2.335 rad wrist change -> ~11 s
+
+
+def test_friction_at_18mm_is_overcome_and_the_peg_goes_all_the_way_down():
+    """2026-11-25: released at ~18 mm and the peg was left sticking out. Push harder + wiggle."""
+    hole = np.array([0.51, -0.07])
+    arm = _FakeArm(hole, np.r_[hole + [0.002, 0.], TOP + CFG["approach_height"]])
+    advance = arm.advance
+
+    def advance_with_friction(dt):
+        commanded_lead = arm.tip[2] - arm.target[2]
+        advance(dt)
+        # Friction holds the shaft at 18 mm unless the push exceeds ~10 N (25 mm of lead).
+        if commanded_lead < 0.025:
+            arm.tip[2] = max(arm.tip[2], TOP - 0.018)
+    arm.advance = advance_with_friction
+    res = _inserter(arm).run(hole + [0.002, 0.], TOP)
+    assert res["status"] == "seated" and res["seat_reason"] == "full depth" and res["full_depth"]
+    assert res["depth_m"] >= CFG["seat_depth"]

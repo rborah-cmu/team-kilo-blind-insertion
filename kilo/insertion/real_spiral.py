@@ -48,6 +48,9 @@ class RealSpiralReference:
         self._last_advance = 0  # tick of the last spiral advance (stuck detection)
         self._tick = 0
         self.skips = 0
+        self.lead = cfg["search_z_lead"]       # current commanded z lead (runner checks tracking with it)
+        self.extra_push = 0.                   # added lead while the insert is stalled
+        self._insert_hist = []                 # depth over the progress window
 
     @property
     def depth_reference(self):
@@ -91,20 +94,31 @@ class RealSpiralReference:
             self.capture_steps += 1
             if depth > cfg["engagement_depth"]:
                 self.phase = self.INSERT
+                self.extra_push, self._insert_hist = 0., []
             elif self.capture_steps * self.dt > cfg["capture_timeout"]:
                 self.phase = self.SEARCH
                 self.index = min(self.index + 10, len(self.path) - 1)
                 self.cooldown = round(0.2 / self.dt)
         if self.phase == self.INSERT:
+            # Push harder only while not progressing (2026-11-25: stopped at ~18 mm with 6 N).
+            pwin = max(2, int(round(cfg.get("insert_progress_window", .5) / self.dt)))
+            self._insert_hist = (self._insert_hist + [float(depth)])[-pwin:]
+            progressing = (len(self._insert_hist) < pwin
+                           or max(self._insert_hist) - min(self._insert_hist) >= cfg.get("insert_progress_motion", .001))
+            max_extra = cfg.get("insert_z_lead_max", cfg["insert_z_lead"]) - cfg["insert_z_lead"]
+            if not progressing:
+                self.extra_push = min(max_extra, self.extra_push + cfg.get("insert_push_ramp", 0.) * self.dt)
+            at_max_push = self.extra_push >= max_extra - 1e-9
             window = max(2, int(round(cfg.get("seat_stall_seconds", 1.5) / self.dt)))
             self._depth_hist = (self._depth_hist + [float(depth)])[-window:]
-            bottomed = (depth >= cfg.get("min_seat_depth", cfg["seat_depth"]) and len(self._depth_hist) == window
-                        and max(self._depth_hist) - min(self._depth_hist) < cfg.get("seat_stall_motion", .0003))
-            shallow_stall = (depth < cfg.get("min_seat_depth", cfg["seat_depth"]) and len(self._depth_hist) == window
-                             and max(self._depth_hist) - min(self._depth_hist) < cfg.get("seat_stall_motion", .0003))
+            stalled = (len(self._depth_hist) == window
+                       and max(self._depth_hist) - min(self._depth_hist) < cfg.get("seat_stall_motion", .0003))
+            bottomed = stalled and at_max_push and depth >= cfg.get("min_seat_depth", cfg["seat_depth"])
+            shallow_stall = stalled and at_max_push and depth < cfg.get("min_seat_depth", cfg["seat_depth"])
             if depth >= cfg["seat_depth"] or bottomed:
                 self.phase = self.SEATED
-                self.seat_reason = "depth" if depth >= cfg["seat_depth"] else "bottomed out"
+                self.seat_reason = ("full depth" if depth >= cfg["seat_depth"]
+                                    else "stopped short at max push")
             elif shallow_stall:
                 # Jammed on the chamfer/edge, not in the bore: do not park here, move on.
                 self.phase = self.SEARCH
@@ -132,7 +146,14 @@ class RealSpiralReference:
                 self._last_advance = self._tick
         else:
             xy = self.lock_xy
-        lead = cfg["search_z_lead"] if self.phase in (self.SEARCH, self.CAPTURE) else cfg["insert_z_lead"]
+            if self.phase == self.INSERT and self.extra_push > 0 and cfg.get("wiggle_amplitude", 0) > 0:
+                a = 2 * np.pi * cfg.get("wiggle_hz", 2.) * self._tick * self.dt
+                xy = xy + cfg["wiggle_amplitude"] * np.array([np.cos(a), np.sin(a)])
+        if self.phase in (self.SEARCH, self.CAPTURE, self.APPROACH):
+            lead = cfg["search_z_lead"]
+        else:
+            lead = cfg["insert_z_lead"] + (self.extra_push if self.phase == self.INSERT else 0.)
+        self.lead = lead
         # Bounded preload, as in sim: never command more than `lead` below the tip.
         self.z = tip[2] - lead
         kxy = cfg["search_xy_stiffness"] if self.phase == self.SEARCH else cfg["insert_xy_stiffness"]

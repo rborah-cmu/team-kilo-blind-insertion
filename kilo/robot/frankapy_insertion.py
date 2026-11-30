@@ -103,7 +103,7 @@ class FrankaSpiralInserter:
                     self.view.sample(t, tip, force)
                 if ref.done:
                     result.update(status="seated", depth_m=float(depth), seconds=t, final_tip=tip.tolist(),
-                                  seat_reason=ref.seat_reason)
+                                  seat_reason=ref.seat_reason, full_depth=ref.seat_reason == "full depth")
                     print(f"Seated ({ref.seat_reason}): {depth * 1000:.1f} mm below the surface after {t:.1f} s",
                           flush=True)
                     break
@@ -112,7 +112,7 @@ class FrankaSpiralInserter:
                     raise InsertionStop(f"force {np.round(force, 1).tolist()} N exceeds {c['force_limit']} N")
                 if np.linalg.norm(tip[:2] - np.asarray(estimate_xy)) > c["max_xy_excursion"]:
                     raise InsertionStop("peg left the search region around the hole estimate")
-                lead = c["insert_z_lead"] if ref.phase in (ref.INSERT,) else c["search_z_lead"]
+                lead = ref.lead  # includes the extra push while an insert is stalled
                 xy_err = float(np.linalg.norm(target[:2] - tip[:2]))  # vs the reference, not the lean
                 if xy_err > c["max_tracking_error"] or tip[2] - target[2] > lead + c["max_tracking_error"]:
                     raise InsertionStop(f"tip not following the target (xy {xy_err * 1000:.1f} mm)")
