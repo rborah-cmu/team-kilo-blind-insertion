@@ -60,18 +60,11 @@ class TouchLocalizer:
                       timeout=float(cc.get("probe_timeout", 90.0)))
         self.side_cfg = ProbeSettings(speed=float(mc["search_speed"]), retreat=float(cc["retreat"]), **common)
         self.descent_cfg = ProbeSettings(speed=float(mc["descent_speed"]), retreat=0.002, **common)
-        self.half = np.asarray(scene_cfg["box"]["size"][:2], float) / 2
         self.radius = float(scene_cfg["peg"]["shaft_radius"])
-        # The gripper fingers' lower edge sits one shaft length above the tip. If it is not clear of
-        # the box top, the fingers (wider than the shaft) hit the box before the shaft does, and the
-        # contact geometry is wrong. Seen on the lab robot: fingers landed on the box top.
-        finger_clearance = float(ws["search_offset"]) + float(scene_cfg["peg"]["shaft_length"]) \
-            - float(scene_cfg["box"]["size"][2])
-        self.min_search_z = self.table_z + float(scene_cfg["box"]["size"][2]) + 0.005 \
-            - float(scene_cfg["peg"]["shaft_length"])
-        if finger_clearance < 0.005:
-            raise ValueError(f"workspace.search_offset leaves the fingers only {finger_clearance * 1000:.1f} mm "
-                             "above the box top; raise it so the clearance is at least 5 mm")
+        # Do not hardcode the target box size: only require positive search height above tabletop.
+        self.min_search_z = self.table_z + 0.005
+        if float(ws["search_offset"]) < 0.005:
+            raise ValueError("workspace.search_offset must be at least 5 mm above the table")
         self.force_weight = float(cfg.get("fit", {}).get("force_weight", 0.004))
         self.contacts: list[Contact] = []
         self.events: list[dict] = []
@@ -230,13 +223,14 @@ class TouchLocalizer:
     # ------------------------------------------------------------------ strategy
     def _fit(self, kinds=("side",)) -> BoxFit:
         side = [c for c in self.contacts if c.kind in kinds]
-        return fit_box([c.xy for c in side], [c.force_xy for c in side], self.half, self.radius, self.force_weight)
+        return fit_box([c.xy for c in side], [c.force_xy for c in side], half_sizes=None,
+                       radius=self.radius, force_weight=self.force_weight)
 
     def verify(self, fit: BoxFit, round_index: int) -> dict:
         """Probe straight at each fitted face centre; record misses and top landings."""
         clearance = self.radius + 0.03
         report = {"misses": 0, "top_landings": 0, "new_contacts": 0, "skipped": 0}
-        for i, (normal, center) in enumerate(box_faces(fit.center, fit.yaw, self.half)):
+        for i, (normal, center) in enumerate(box_faces(fit.center, fit.yaw, fit.half_sizes)):
             start = center + normal * clearance
             target = center - normal * 0.02
             try:
@@ -312,7 +306,9 @@ class TouchLocalizer:
                 break
         self.lift()
         final = fits[-1]
-        return {"center": final.center.tolist(), "yaw_deg": final.yaw_deg, "max_gap_mm": final.max_gap * 1000,
+        return {"center": final.center.tolist(), "yaw_deg": final.yaw_deg,
+                "estimated_size_m": (2.0 * final.half_sizes).tolist() if final.half_sizes is not None else None,
+                "max_gap_mm": final.max_gap * 1000,
                 "ambiguous": final.ambiguous(), "verified": verified,
                 "initial": {"center": fits[0].center.tolist(), "yaw_deg": fits[0].yaw_deg,
                             "max_gap_mm": fits[0].max_gap * 1000},

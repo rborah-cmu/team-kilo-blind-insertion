@@ -1,13 +1,13 @@
-"""Four-contact plate localization shared by simulation and hardware."""
+"""Four-contact plate localization shared by simulation and hardware (no box-size prior)."""
 
 import numpy as np
-from scipy.optimize import least_squares
 
 from kilo.config import load_config
+from kilo.localization.fit import fit_box
 
 
-def localize_plate(waypoints, probe, travel):
-    """Sweep, sample the other faces, and fit the plate from four contacts."""
+def localize_plate_with_size(waypoints, probe, travel):
+    """Sweep, sample all four faces, and jointly fit box center, yaw, and half-sizes."""
     for point in waypoints[1:]:
         hit = probe(point)
         if hit is not None:
@@ -33,27 +33,26 @@ def localize_plate(waypoints, probe, travel):
     left, left_force = touch_from(midpoint, tangent)
     right, right_force = touch_from(midpoint, -tangent)
 
-    # The tip centre sits one shaft radius outside the contacted face or corner.
+    contacts = [(first, force), (opposite, opposite_force), (left, left_force), (right, right_force)]
+    # Take a 5th contact offset 25% toward `first` along the first-opposite chord so two contacts
+    # land on the same face, geometrically locking yaw without relying on frictional forces or box size.
+    offset_origin = midpoint + 0.25 * (first - midpoint)
+    try:
+        extra, extra_force = touch_from(offset_origin, tangent)
+        contacts.append((extra, extra_force))
+    except RuntimeError:
+        pass
+
+    # Only the gripped peg shaft radius is known; box dimensions are estimated from contacts.
     cfg = load_config()
-    half_sizes = np.array(cfg["box"]["size"][:2]) / 2
-    radius = cfg["peg"]["shaft_radius"]
-    samples = np.array([first, opposite, left, right])
-    forces = np.array([force, opposite_force, left_force, right_force])
-    normals = forces / np.linalg.norm(forces, axis=1, keepdims=True)
+    radius = float(cfg["peg"]["shaft_radius"])
+    samples = np.array([c[0] for c in contacts], dtype=float)
+    forces = np.array([c[1] for c in contacts], dtype=float)
+    fit = fit_box(samples, forces, half_sizes=None, radius=radius)
+    return fit.center, fit.yaw_deg, fit.half_sizes
 
-    def residual(pose):
-        center, angle = pose[:2], pose[2]
-        c, s = np.cos(angle), np.sin(angle)
-        axes = np.array([[c, -s], [s, c]])
-        local = (samples - center) @ axes
-        closest = np.clip(local, -half_sizes, half_sizes)
-        offsets = local - closest
-        distances = np.linalg.norm(offsets, axis=1)
-        predicted = offsets @ axes.T / np.maximum(distances[:, None], 1e-9)
-        # Forces can include friction, so use them primarily to resolve yaw.
-        return np.r_[distances - radius, (.004 * (predicted - normals)).ravel()]
 
-    fits = [least_squares(residual, np.r_[samples.mean(axis=0), yaw])
-            for yaw in np.linspace(0, np.pi, 12, endpoint=False)]
-    pose = min(fits, key=lambda fit: fit.cost).x
-    return pose[:2], np.degrees(pose[2]) % 180
+def localize_plate(waypoints, probe, travel):
+    """Sweep, sample the other faces, and fit the plate pose without knowing box size."""
+    center, yaw_deg, _ = localize_plate_with_size(waypoints, probe, travel)
+    return center, yaw_deg

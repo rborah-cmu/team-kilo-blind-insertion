@@ -42,6 +42,19 @@ def test_fit_recovers_pose_from_all_four_faces():
     assert point_gaps(fit.center, fit.yaw, pts, HALF, RADIUS).max() < 1e-5
 
 
+def test_fit_recovers_pose_and_unknown_size_without_box_prior():
+    for true_half in (np.array([0.04, 0.07]), np.array([0.06335, 0.0845]), np.array([0.055, 0.055])):
+        center, yaw = np.array([0.46, -0.03]), np.radians(37)
+        pts, forces = [], []
+        for n, c in box_faces(center, yaw, true_half):
+            pts.append(c + n * RADIUS)
+            forces.append(n)
+        fit = fit_box(np.array(pts), np.array(forces), half_sizes=None, radius=RADIUS)
+        assert np.linalg.norm(fit.center - center) < 5e-4
+        assert np.allclose(fit.half_sizes, np.sort(true_half), atol=5e-4)
+        assert fit.max_gap < 1e-4
+
+
 def test_sim_probe_detects_box_face():
     cfg = real_cfg()
     # Hold the simulator's initial posture fixed as live search bounds are tuned.

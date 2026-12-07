@@ -39,6 +39,9 @@ STATIONARY_SPEED = 0.01     # Lab 2 stationary joint speed, rad/s
 SETTLE_TIMEOUT = 5.0
 MOTION_RETRIES = 2
 HOLE_PROBE_SPEED = 0.005     # m/s during the guarded descent
+JOINT_LIMITS_MIN = np.array([-2.8973, -1.7628, -2.8973, -3.0718, -2.8973, -0.0175, -2.8973])
+JOINT_LIMITS_MAX = np.array([2.8973, 1.7628, 2.8973, -0.0698, 2.8973, 3.7525, 2.8973])
+JOINT_LIMIT_MARGIN = 0.12  # rad buffer from FrankaPy joint limits
 MOTION_DISCONTINUITIES = frozenset({
     "joint_motion_generator_velocity_discontinuity",
     "joint_motion_generator_acceleration_discontinuity",
@@ -187,6 +190,35 @@ class FrankaLocalizer:
                 previous_tip, previous_time = tip, now
             time.sleep(POLL_SECONDS)
 
+    def _rotation_margin(self, waypoints, rotation, joints):
+        q = joints.copy()
+        min_margin = np.inf
+        for wp in waypoints:
+            q, _ = solve_ik(self.model, "peg_tip", wp, rotation, q0=q)
+            tip, rot = self._pose(q)
+            if (np.linalg.norm(wp - tip) > IK_POSITION_TOLERANCE
+                    or Rotation.from_matrix(rotation @ rot.T).magnitude() > IK_ROTATION_TOLERANCE):
+                return -np.inf, q
+            margin = float(min(np.min(q - JOINT_LIMITS_MIN), np.min(JOINT_LIMITS_MAX - q)))
+            min_margin = min(min_margin, margin)
+        return min_margin, q
+
+    def _choose_safe_rotation(self, waypoints, rotation, joints):
+        """Keep probe_rotation's yaw unless it pushes joint 7 near its limit; flip q7 by pi if needed."""
+        margin, _ = self._rotation_margin(waypoints, rotation, joints)
+        if margin >= JOINT_LIMIT_MARGIN:
+            return rotation, None
+        # Joint 7 rotates strictly about the peg shaft axis, so changing ONLY q7 by +/-pi
+        # leaves tip xyz and q1..q6 completely unchanged (no shoulder/elbow twisting).
+        flipped = rotation @ np.diag([-1.0, -1.0, 1.0])
+        q_flip = joints.copy()
+        q_flip[6] = joints[6] + (np.pi if joints[6] < 0 else -np.pi)
+        if JOINT_LIMITS_MIN[6] + 0.1 <= q_flip[6] <= JOINT_LIMITS_MAX[6] - 0.1:
+            flip_margin, _ = self._rotation_margin(waypoints, flipped, q_flip)
+            if flip_margin > margin:
+                return flipped, q_flip
+        return rotation, None
+
     def _move_to_waypoint(self, waypoint, rotation, joints, thresholds, *,
                           detect_contact=False, vertical_contact=False, speed=SEARCH_SPEED):
         for attempt in range(MOTION_RETRIES + 1):
@@ -254,9 +286,21 @@ class FrankaLocalizer:
         rotation = probe_rotation(direction, current_rotation)
         speed = HOLE_PROBE_SPEED if vertical_contact else SEARCH_SPEED if detect_contact else TRAVEL_SPEED
         steps = int(np.ceil(length / PROBE_LOOKAHEAD))
+        waypoints = np.linspace(start, target, steps + 1)[1:]
+        rotation, q_flip = self._choose_safe_rotation(waypoints, rotation, joints)
         # Franka-Interface uses per-axis limits in the raw wrench frame.
         thresholds = (np.abs(self.force_zero) + FORCE_LIMIT).tolist() + [10.] * 3
-        for waypoint in np.linspace(start, target, steps + 1)[1:]:
+        # If wrist needs a 180-deg unwrap to stay inside joint 7 limits, rotate ONLY joint 7
+        # in place first so q1..q6 stay untouched and the probe stays strictly translational.
+        if q_flip is not None:
+            dq7 = abs(float(q_flip[6] - joints[6]))
+            dur = max(MIN_MOVE_SECONDS, 1.875 * dq7 / TOOL_Z_PEAK_SPEED,
+                      float(np.sqrt(5.774 * dq7 / JOINT_PEAK_ACCEL)))
+            self.arm.goto_joints(q_flip.tolist(), duration=float(dur), use_impedance=False,
+                                 block=True, ignore_errors=False, ignore_virtual_walls=False,
+                                 force_thresholds=thresholds, skill_desc="Kilo unwrap joint 7")
+            joints = self._wait_stationary()
+        for waypoint in waypoints:
             joints, contact = self._move_to_waypoint(waypoint, rotation, joints, thresholds,
                                                       detect_contact=detect_contact,
                                                       vertical_contact=vertical_contact, speed=speed)

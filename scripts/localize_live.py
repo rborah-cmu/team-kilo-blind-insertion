@@ -21,7 +21,7 @@ from kilo.config import load_config
 from kilo.localization.common import SEARCH_SPACE_CORNERS, SNAKE_SPACING, TABLETOP_HEIGHT
 from kilo.localization.fit import point_gaps
 from kilo.localization.hole import localize_hole
-from kilo.localization.plate import localize_plate
+from kilo.localization.plate import localize_plate_with_size
 from kilo.localization.search import generate_snake_waypoints
 
 
@@ -106,16 +106,18 @@ def main():
         if view is not None:
             view.status("snake sweep for the first contact")
         robot.position_at(waypoints[0])
-        center, angle = localize_plate(waypoints, probe, robot.travel)
+        center, angle, half_sizes = localize_plate_with_size(waypoints, probe, robot.travel)
         if view is not None:
             view.plate(center, angle)
             view.status("plate found; hole search")
         gaps = point_gaps(center, np.radians(angle), [c["xy"] for c in run["contacts"]],
-                          np.asarray(cfg["box"]["size"][:2]) / 2, cfg["peg"]["shaft_radius"])
+                          half_sizes, cfg["peg"]["shaft_radius"])
         run["result"] = dict(center=center.tolist(), yaw_deg=float(angle),
+                             estimated_size_m=(2.0 * half_sizes).tolist(),
                              max_gap_mm=float(1000 * np.max(np.abs(gaps))),
                              seconds=time.monotonic() - start)
-        print(f"Estimated plate center ({center[0]:.4f}, {center[1]:.4f}) m, yaw {angle:.1f} deg (mod 180)",
+        print(f"Estimated plate center ({center[0]:.4f}, {center[1]:.4f}) m, yaw {angle:.1f} deg (mod 180), "
+              f"size ({2000 * half_sizes[0]:.1f} x {2000 * half_sizes[1]:.1f}) mm",
               flush=True)
         if args.plate_only:
             run["hole"] = dict(status="not_run", reason="plate-only requested")
@@ -126,8 +128,9 @@ def main():
                 view.hole(record.get("presses", []), belief.particles, belief.weights,
                           record.get("center"), record.get("std_m"), record.get("status"))
 
-        belief = localize_hole(center, angle, args.table_z + cfg["box"]["size"][2], cfg, press, run["hole"],
-                               on_update=hole_update)
+        # Guarded reference descent from travel height toward table_z + 0.015 without assuming box height.
+        belief = localize_hole(center, angle, args.table_z + 0.018, cfg, press, run["hole"],
+                               on_update=hole_update, half_sizes=half_sizes)
         hole_update(belief, run["hole"])
         samples.update(hole_particles=belief.particles, hole_weights=belief.weights)
         if run["hole"]["status"] == "found":

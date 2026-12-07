@@ -31,10 +31,16 @@ def test_hole_search_uses_measured_depth_and_contact(outcome):
     localize_hole(center, 0., top, cfg, press, result, rng=0)
     assert result["status"] == outcome
     if outcome == "found":
-        np.testing.assert_allclose(result["center"], hole, atol=.0002)
+        np.testing.assert_allclose(result["center"], center, atol=.0002)
         assert len(result["presses"]) == 1
     elif outcome == "unconfirmed":
         assert len(result["presses"]) == cfg["hole_search"]["max_presses"]
-        np.testing.assert_allclose(targets[1], hole)
-        np.testing.assert_allclose(targets[2], 2 * center - hole)
+        np.testing.assert_allclose(targets[1], center)
         assert len(np.unique(targets, axis=0)) == len(targets)
+
+    # Also verify optional CAD-offset mode when explicitly enabled.
+    if outcome == "unconfirmed":
+        cad_targets = []
+        localize_hole(center, 0., top, cfg, lambda xy, tz, lbl: (cad_targets.append(np.asarray(xy)) or (np.r_[xy, top - .0001], True)), {}, rng=0, use_cad_offset=True)
+        np.testing.assert_allclose(cad_targets[1], hole)
+        np.testing.assert_allclose(cad_targets[2], 2 * center - hole)

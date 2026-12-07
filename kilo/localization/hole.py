@@ -5,12 +5,14 @@ import numpy as np
 from kilo.localization.archive.hole_filter import HoleSearchFilter
 
 
-def localize_hole(center, yaw_deg, nominal_top, cfg, press, run, *, rng=None, on_update=None):
+def localize_hole(center, yaw_deg, nominal_top, cfg, press, run, *, rng=None, on_update=None,
+                  half_sizes=None, use_cad_offset: bool = False):
     """Update the run with the measured presses and return the final particle filter.
 
     The press callback returns the measured 3D tip position and whether contact
     stopped the descent. The run record is updated after each measurement.
     ``on_update(belief, run)``, if given, is called after each measurement (live view).
+    ``half_sizes`` is the estimated (hx, hy) from plate localization so no hardcoded box size is used.
     """
 
     def notify(belief):
@@ -28,10 +30,10 @@ def localize_hole(center, yaw_deg, nominal_top, cfg, press, run, *, rng=None, on
     belief = HoleSearchFilter(center, radius, capture, settings["num_particles"], rng=rng)
     yaw = np.radians(yaw_deg)
     axes = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
-    cad_offset = axes @ cfg["hole"]["cad_offset"]
 
-    # Take the surface reference outside the hole search disc, on the long axis.
-    ref_xy = center + (cfg["box"]["size"][1] / 4) * axes[:, 1]
+    # Take the surface reference outside the hole search disc using the estimated box half-length.
+    ref_offset = float(half_sizes[1]) * 0.5 if half_sizes is not None else max(radius + 0.015, 0.03)
+    ref_xy = np.asarray(center, float) + ref_offset * axes[:, 1]
     # The extra millimetre leaves room for the joint-space IK positioning error.
     margin = .001
     tip, contact = press(ref_xy, nominal_top - depth - margin, "descent-reference")
@@ -44,12 +46,16 @@ def localize_hole(center, yaw_deg, nominal_top, cfg, press, run, *, rng=None, on
     run["surface_z_m"] = float(surface_z)
     run["status"] = "in_progress"
 
-    # Plate yaw is modulo 180 degrees, so the CAD offset gives two initial probes.
-    cad_candidates = [center + cad_offset, center - cad_offset]
+    # Without privileged CAD offset, probe the estimated center first and let the particle filter guide search.
+    if use_cad_offset:
+        cad_offset = axes @ cfg["hole"]["cad_offset"]
+        initial_candidates = [np.asarray(center, float) + cad_offset, np.asarray(center, float) - cad_offset]
+    else:
+        initial_candidates = [np.asarray(center, float)]
     tried = []
     confirmed = False
     for i in range(settings["max_presses"]):
-        point = cad_candidates[i] if i < len(cad_candidates) and not confirmed else belief.next_press(
+        point = initial_candidates[i] if i < len(initial_candidates) and not confirmed else belief.next_press(
             exclude=tried)
         if point is None:
             break
