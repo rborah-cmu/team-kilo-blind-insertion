@@ -409,6 +409,8 @@ def run_rl_episode(
     dt = 1.0 / float(ins["policy_rate_hz"])
     z_hist = []
     stall_window = max(2, int(round(0.35 / dt)))
+    depth_hist = []
+    seat_stall_window = max(2, int(round(1.5 / dt)))
 
     print(
         f"RL TAKEOVER: hole={np.round(hole_xy, 4).tolist()}, top_z={top_z:.4f} m, "
@@ -547,10 +549,21 @@ def run_rl_episode(
 
             depth = (ref.surface_z if ref.surface_z is not None else top_z) - tip[2]
             streak = streak + 1 if depth >= ins["success_depth"] else 0
-            if streak * dt >= ins["success_hold_seconds"]:
-                attempt.update(status="depth_reached_verify_seating", depth_m=float(depth))
+            if ref.phase == 2:
+                depth_hist = (depth_hist + [float(depth)])[-seat_stall_window:]
+            else:
+                depth_hist = []
+            bottomed_seated = (
+                ref.phase == 2
+                and depth >= 0.028
+                and len(depth_hist) == seat_stall_window
+                and max(depth_hist) - min(depth_hist) < 0.0003
+            )
+            if streak * dt >= ins["success_hold_seconds"] or bottomed_seated:
+                reason = "full_depth" if streak * dt >= ins["success_hold_seconds"] else "seated_bottomed_out"
+                attempt.update(status="depth_reached_verify_seating", depth_m=float(depth), seat_reason=reason)
                 print(
-                    f"  [{elapsed:5.2f} s] DEPTH REACHED ({depth*1000:.1f} mm) — verify seating!",
+                    f"  [{elapsed:5.2f} s] SEATED ({reason}, depth={depth*1000:.1f} mm) — stopping RL!",
                     flush=True,
                 )
                 break
