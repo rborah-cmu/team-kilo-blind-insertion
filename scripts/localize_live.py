@@ -35,6 +35,8 @@ def main():
     parser.add_argument("--no-live", action="store_true", help="do not show the live box-estimate view")
     parser.add_argument("--no-window", action="store_true",
                         help="live view as <run>/live.png only (no window), e.g. over SSH")
+    parser.add_argument("--plate-only", action="store_true",
+                        help="stop after the box fit; skip the separate hole-press search")
     args = parser.parse_args()
 
     waypoints = generate_snake_waypoints(SNAKE_SPACING)
@@ -115,6 +117,9 @@ def main():
                              seconds=time.monotonic() - start)
         print(f"Estimated plate center ({center[0]:.4f}, {center[1]:.4f}) m, yaw {angle:.1f} deg (mod 180)",
               flush=True)
+        if args.plate_only:
+            run["hole"] = dict(status="not_run", reason="plate-only requested")
+            return
         run["hole"] = {}
         def hole_update(belief, record):
             if view is not None:

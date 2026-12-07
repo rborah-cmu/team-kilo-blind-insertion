@@ -121,6 +121,9 @@ inserts it when aligned, and jams when 2 mm off (the case Phase 2 is for).
 
 ## PPO insertion training
 
+Real-robot v4 deployment: see [`docs/rl_real_robot.md`](docs/rl_real_robot.md)
+for actor export, sensor-only checks, calibration and guarded single trials.
+
 Start v4 **fresh** from the repository root. The earlier checkpoints use a
 different observation space and controller and cannot be resumed into v4:
 

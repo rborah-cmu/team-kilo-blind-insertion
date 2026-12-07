@@ -51,13 +51,30 @@ def generate_ray_probe_waypoints(
     """Return two wall waypoints spanning the ray's line through the box.
 
     ray: np.array([[origin_x, origin_y], [direction_x, direction_y]])
-    The collision origin is inside the box and the direction is nonzero.
-    Start at the forward wall intersection, then probe to the opposite wall.
+    The direction is nonzero. Start at the wall furthest in the direction,
+    then probe to the other wall. Measured contact origins can lie slightly
+    outside the rectangle due to tracking error; intersect the complete line
+    so both waypoints still remain inside the original search bounds.
     """
     ray = np.asarray(ray, dtype=float)
-    start_waypoint = get_ray_intersection(ray, bounding_box)
-    end_waypoint = get_ray_intersection(np.array([ray[0], -ray[1]]), bounding_box)
-    return start_waypoint, end_waypoint
+    bounds = np.asarray(bounding_box, dtype=float)
+    if ray.shape != (2, 2) or not np.isfinite(ray).all() or not np.isfinite(bounds).all():
+        raise ValueError('Expected a finite 2D line and bounding box')
+    origin, direction = ray
+    if np.linalg.norm(direction) < 1e-12:
+        return None, None
+    lower, upper = bounds.min(axis=0), bounds.max(axis=0)
+    enter, leave = -np.inf, np.inf
+    for axis in range(2):
+        if abs(direction[axis]) < 1e-12:
+            if not lower[axis] <= origin[axis] <= upper[axis]:
+                return None, None
+            continue
+        times = (np.array([lower[axis], upper[axis]]) - origin[axis]) / direction[axis]
+        enter, leave = max(enter, times.min()), min(leave, times.max())
+    if leave - enter <= 1e-12:
+        return None, None
+    return origin + leave * direction, origin + enter * direction
 
 def get_ray_intersection(
     ray: np.ndarray, bounding_box: np.ndarray
