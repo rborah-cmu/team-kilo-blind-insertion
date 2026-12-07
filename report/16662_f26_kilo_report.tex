@@ -108,10 +108,11 @@ how the simulation and hardware stacks share geometry/configuration (\texttt{con
 
 \subsection{Hardware Setup, CAD, and MuJoCo Simulation}
 \label{sec:sim}
-\todo{Describe the physical setup (Franka Panda in the 16-662 shelf/table workspace, no cameras, emergency-stop safety protocol) and custom 3D-printed parts:
-peg with $25$\,mm square top for repeatable grasping and $25.0$\,mm chamfered cylindrical shaft ($38.1$\,mm length, $1$\,mm chamfer);
-base block ($126.7\times169\times50.8$\,mm) with a $25.4$\,mm chamfered through-hole ($0.4$\,mm nominal clearance, offset from center).
-Describe the MuJoCo scene~\cite{todorov2012mujoco,menagerie2022}: Lab~3 Panda + shelves model, $1$\,ms timestep, and the 48-wedge convex decomposition around the hole~\cite{mjfit} so MuJoCo's convex-hull collider preserves exact hole clearance.}
+Our physical platform is a 7-DoF Franka Emika Panda arm with a standard parallel-jaw gripper as shown in Fig.~\ref{fig:setup}). The system uses no cameras and no external F/T sensor, relying solely on joint angles, velocities, torques, and the robot's estimated wrench. 
+
+The peg and base fixture are 3D-printed PLA. The rotationally-symmetric peg combines a $25\times25\times19.05$\,mm square top with a $25.0$\,mm-diameter, $38.1$\,mm-long cylindrical shaft. This geometry lets the shaft serve as a tactile probe in Phase~1 and as the insertion pin in Phase~2. The fixure is a rectangular block ($126.7\times169.0\times50.8$\,mm) with a $25.4$\,mm-diameter through-hole. Both components have a $1$\,mm$\times45^\circ$ top chamfer. The hole is intentionally offset from the block center by $4.0$\,mm in an arbitrary radial direction. The algorithm does not know the dimensions, location, nor orientation of the fixture.
+
+Our MuJoCo simulation extends the course's Lab~3 torque-controlled Panda and shelf model~\cite{todorov2012mujoco,menagerie2022} with an implicit integrator at a $1$\,ms physics timestep for stiff contact stability. Because MuJoCo collides arbitrary meshes via their convex hulls---which would seal the through-hole and blur the peg shoulder---we generate exact convex decompositions inspired by \texttt{mjfit}~\cite{mjfit}: the peg is split into a box top and an inscribed 64-gon chamfered shaft, while the base is partitioned into 48 convex angular wedges around the hole whose inner faces lie tangent to the $25.4$\,mm bore such that the simulated hole is never undersized.
 
 \begin{figure}[t]
 \centering
@@ -121,32 +122,46 @@ Describe the MuJoCo scene~\cite{todorov2012mujoco,menagerie2022}: Lab~3 Panda + 
   \draw[dashed, black!50, rounded corners=3pt, fill=black!3]
     (0,0) rectangle (\columnwidth, 2.8);
   \node[align=center, font=\footnotesize, text=black!70] at (0.5\columnwidth, 1.4)
-    {\textbf{Figure 2 Placeholder: Real Setup \& Simulation}\\
-    (Left: physical Franka, peg, and taped base.\\
-    Right: MuJoCo scene / convex-wedge hole closeup.)};
+    {\textbf{Figure Placeholder: Real Setup \& Simulation}\\
+    (Left: physical Franka, 3D-printed peg, and taped base.\\
+    Right: MuJoCo scene / 48-wedge convex hole closeup.)};
 \end{tikzpicture}
-\caption{\todo{Physical hardware setup on the course Franka station alongside the matching MuJoCo simulation model.}}
+\caption{Physical Franka Panda setup on the 16-662 workstation alongside the matching MuJoCo simulation model with convex-wedge hole geometry.}
 \label{fig:setup}
 \end{figure}
 
-\subsection{Phase 1: Tactile Base and Hole Localization}
+\subsection{Phase 1: Fixture Localization}
 \label{sec:localization}
-\todo{Detail the shared localization pipeline (\texttt{kilo/localization/}):
-\begin{itemize}
-  \item \textbf{Coarse snake sweep:} Axis-aligned snake pattern over the table search rectangle ($x \in [0.32, 0.61]$\,m, $y \in [-0.18, 0.18]$\,m) at search height using the cylindrical peg shaft as a symmetric probe until first contact.
-  \item \textbf{Four-contact ray probing:} From the first contact point and horizontal contact force normal, project rays across the workspace boundary to probe the opposite face and two orthogonal faces (from the midpoint), yielding four wall/corner contacts and normals.
-  \item \textbf{Pose estimation:} Multi-start nonlinear least-squares fit (12 initial yaws) minimizing shaft-radius distance residuals to the known rectangular footprint plus weighted normal residuals to recover plate center $(x,y)$ and yaw modulo $180^\circ$.
-  \item \textbf{Hole localization:} Describe how the hole pose is obtained from the estimated base pose (e.g., known CAD offset vs.\ local hole search / particle filter~\cite{thrun2005probabilistic}).
-\end{itemize}}
+Phase~1 localizes the randomly placed base within a preset search rectangle of approximate size 0.35 by 0.4 m using only force feedback. The core geometry, ray-probing logic, and pose fitter are shared across simulation and the real robot, as illustrated in Fig.~\ref{fig:localization}. Motion alternates between two heights above the calibrated tabletop: one which the probe can collide with the fixture for tactile sensing, and another which the probe completely clears the height of the fixture to travel between waypoints. The localization strategy is as follows:
 
-\subsection{Franka Hardware Interface and Contact Sensing}
-\label{sec:hardware}
-\todo{Detail the real-robot execution layer (\texttt{kilo/robot/frankapy\_localization.py}):
+\begin{figure}[t]
+\centering
+% TODO: Replace this placeholder with your localization explanation figure
+% (e.g., \includegraphics[width=\columnwidth]{figs/localization.pdf}).
+\begin{tikzpicture}
+  \draw[dashed, black!50, rounded corners=3pt, fill=black!3]
+    (0,0) rectangle (\columnwidth, 3.2);
+  \node[align=center, font=\footnotesize, text=black!70] at (0.5\columnwidth, 1.6)
+    {\textbf{Figure Placeholder: Phase 1 Tactile Localization}\\
+    (Step~1: Snake sweep to first contact $\rightarrow$ Step~2: Opposite-face ray probe\\
+    $\rightarrow$ Step~3: Orthogonal midpoint probes $\rightarrow$ Step~4: Least-squares\\
+    rectangle fit and hole candidate / particle-filter search.)};
+\end{tikzpicture}
+\caption{Four-contact tactile localization pipeline: coarse snake sweep, ray-guided opposite and orthogonal wall probes, nonlinear least-squares plate fitting, and hole estimation.}
+\label{fig:localization}
+\end{figure}
+
 \begin{itemize}
-  \item \textbf{Force zeroing \& drift tracking:} 5\,s stationary wrench recording at $\ge 10$\,Hz (target 20\,Hz) to remove static bias, plus slow online drift tracking during free-air travel; $5$\,N horizontal contact threshold (separate from the $20$\,N safety cutoff).
-  \item \textbf{Motion planning \& control:} MuJoCo peg-tip IK mapped to FrankaPy joint-space skills (joint speed limits $0.15$\,rad/s on joints 1--6, $0.225$\,rad/s on joint~7; $0.30$\,rad/s$^2$ accel; $0.01$\,rad tracking tolerance) or Cartesian impedance control (update to match final robot controller).
-  \item \textbf{Robustness:} Stationary settling before contact readout, vertical lift after contact, and bounded retries on recoverable FrankaPy motion/communication errors.
-\end{itemize}}
+  \item \textbf{Snake sweep:} Starting at a workspace corner, the peg sweeps in an axis-aligned square-wave pattern with $60$\,mm pass spacing (below the fixture's $126.7$\,mm minimum width) until horizontal contact force exceeds the contact threshold ($2.0$\,N in simulation; $4.0$--$5.0$\,N on hardware), yielding contact point $\mathbf{p}_1$ and outward unit force normal $\hat{\mathbf{n}}_1$.
+  \item \textbf{Opposite-face ray probe:} A ray cast from $\mathbf{p}_1$ along $-\hat{\mathbf{n}}_1$ (into the fixture) is intersected with the search-rectangle perimeter. The arm lifts to travel height, transits to that perimeter intersection, descends, and probes back along $+\hat{\mathbf{n}}_1$ to record the opposite-wall contact $(\mathbf{p}_2, \hat{\mathbf{n}}_2)$.
+  \item \textbf{Orthogonal midpoint probes:} From the chord midpoint $\mathbf{m}=(\mathbf{p}_1+\mathbf{p}_2)/2$, two rays along the perpendicular directions $\pm\hat{\mathbf{t}}_1$ are intersected with the search boundary, and the arm probes inward from both sides to collect the remaining wall contacts $(\mathbf{p}_3, \hat{\mathbf{n}}_3)$ and $(\mathbf{p}_4, \hat{\mathbf{n}}_4)$.
+  \item \textbf{Multi-start least-squares fit:} We run 12-start nonlinear least squares (initial yaws uniformly spaced over $[0, \pi)$) minimizing
+  \begin{equation}
+    \mathbf{r}(x,y,\theta) = \big[\, d_i - r,\; w_f(\hat{\mathbf{g}}_i - \hat{\mathbf{n}}_i) \,\big]_{i=1}^{N},
+    \label{eq:box_fit}
+  \end{equation}
+  where $d_i$ is the distance from $\mathbf{p}_i$ to the rotated rectangle footprint, $\hat{\mathbf{g}}_i$ is the predicted outward unit normal, and $w_f=0.004$ to for yaw alignment. This yields estimated center $(x,y)$ and yaw $\theta \bmod 180^\circ$ which is passed onto the peg-insertion algorithm described in section C.
+\end{itemize}
 
 \subsection{Phase 2: Peg Insertion}
 \label{sec:insertion}
@@ -154,6 +169,15 @@ Describe the MuJoCo scene~\cite{todorov2012mujoco,menagerie2022}: Lab~3 Panda + 
 \begin{itemize}
   \item \textbf{Scripted spiral search:} Archimedean spiral waypoints around the estimated hole center (\texttt{kilo/insertion/spiral.py}) with pitch sized to clearance + chamfer, combined with compliant downward pressing.
   \item \textbf{Learned / residual RL insertion (if completed; otherwise explain pivot/status):} MuJoCo Gymnasium environment, PPO~\cite{schulman2017ppo,raffin2021sb3} observation history ($q, \dot{q}, \tauext$), residual action space, reward shaping, and noise calibration from Phase~1 error.
+\end{itemize}}
+
+\subsection{Hardware Deployment}
+\label{sec:hardware}
+\todo{Detail the real-robot execution layer (\texttt{kilo/robot/frankapy\_localization.py}):
+\begin{itemize}
+  \item \textbf{Force zeroing \& drift tracking:} 5\,s stationary wrench recording at $\ge 10$\,Hz (target 20\,Hz) to remove static bias, plus slow online drift tracking during free-air travel; $5$\,N horizontal contact threshold (separate from the $20$\,N safety cutoff).
+  \item \textbf{Motion planning \& control:} MuJoCo peg-tip IK mapped to FrankaPy joint-space skills (joint speed limits $0.15$\,rad/s on joints 1--6, $0.225$\,rad/s on joint~7; $0.30$\,rad/s$^2$ accel; $0.01$\,rad tracking tolerance) or Cartesian impedance control (update to match final robot controller).
+  \item \textbf{Robustness:} Stationary settling before contact readout, vertical lift after contact, and bounded retries on recoverable FrankaPy motion/communication errors.
 \end{itemize}}
 
 % ==============================================================================
@@ -168,14 +192,14 @@ Describe the MuJoCo scene~\cite{todorov2012mujoco,menagerie2022}: Lab~3 Panda + 
 \label{tab:roles}
 \centering
 \footnotesize
-\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{2.1cm}L@{}}
+\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{2.3cm}L@{}}
 \toprule
 Team Member & Primary Responsibilities \\
 \midrule
-\todo{Member 1} & \todo{e.g., MuJoCo scene, convex hole geometry, CAD integration, ...} \\
-\todo{Member 2} & \todo{e.g., Snake/ray-probe localization, least-squares pose fit, ...} \\
-\todo{Member 3} & \todo{e.g., FrankaPy hardware adapter, force zeroing, real-robot trials, ...} \\
-\todo{Member 4} & \todo{e.g., Phase~2 spiral/RL insertion, experiments, video, report, ...} \\
+Rian Borah & {CAD Model, 3D Prints, Classical Peg Insertion Policy, Hardware Deployment, Presentation/Report} \\
+Mayank Chandak & {RL Policy, Hardware Deployment, Presentation/Report} \\
+Aaryan Desai & \todo{Primary responsibilities} \\
+Percy Wu & {Localization Strategy, Sim and Deployment; Presentation/Report } \\
 \bottomrule
 \end{tabularx}
 \end{table}
